@@ -1,0 +1,139 @@
+ADD TO rag-backend/production-index-fallback.js
+================================================
+
+Insert after line 410 (after the smart-match-public endpoint, before auth/login):
+
+// RAG-based Chat Assistant endpoint (Multi-Agent)
+app.post('/api/chat-assistant', async (req, res) => {
+  try {
+    const { query, profileType, profileData, profileUserId } = req.body;
+    
+    if (!query || query.trim().length === 0) {
+      return res.status(400).json({ error: 'Query is required' });
+    }
+    
+    if (!profileData) {
+      return res.status(400).json({ error: 'Profile data is required' });
+    }
+    
+    const userType = profileType || profileData.userType || 'unknown';
+    console.log(`🤖 Processing chat assistant query for ${userType} profile: "${query}"`);
+    
+    // Build profile context based on user type
+    let profileContext = '';
+    
+    if (userType === 'student') {
+      profileContext = `
+Student Profile Information:
+- Name: ${profileData.name || 'Not specified'}
+- Degree: ${profileData.degree || profileData.title || 'Not specified'}
+- University: ${profileData.university || 'Not specified'}
+- Department: ${profileData.department || 'Not specified'}
+- Research Area: ${profileData.researchArea || 'Not specified'}
+- Bio: ${profileData.bio || 'Not specified'}
+- Skills: ${Array.isArray(profileData.keywords) ? profileData.keywords.join(', ') : (profileData.keywords || 'Not specified')}
+- GPA: ${profileData.gpa || 'Not specified'}
+- Graduation Year: ${profileData.graduationYear || 'Not specified'}
+- Advisor: ${profileData.advisor || 'Not specified'}
+- Interests: ${profileData.interests ? (Array.isArray(profileData.interests) ? profileData.interests.join(', ') : profileData.interests) : 'Not specified'}
+- Education: ${profileData.eduInstitution ? `${profileData.degree || ''} from ${profileData.eduInstitution}` : 'Not specified'}
+- Experience: ${profileData.expTitle ? `${profileData.expTitle} at ${profileData.expOrganization || ''}` : 'Not specified'}
+- Projects: ${profileData.projTitle ? `${profileData.projTitle} - ${profileData.projDescription || ''}` : 'Not specified'}
+- Achievements: ${profileData.achTitle ? `${profileData.achTitle} - ${profileData.achDescription || ''}` : 'Not specified'}
+      `.trim();
+    } else if (userType === 'professor') {
+      profileContext = `
+Professor Profile Information:
+- Name: ${profileData.name || 'Not specified'}
+- Title: ${profileData.title || 'Not specified'}
+- University: ${profileData.university || 'Not specified'}
+- Department: ${profileData.department || 'Not specified'}
+- Research Area: ${profileData.researchArea || 'Not specified'}
+- Bio: ${profileData.bio || 'Not specified'}
+- Keywords: ${Array.isArray(profileData.keywords) ? profileData.keywords.join(', ') : (profileData.keywords || 'Not specified')}
+- Years of Experience: ${profileData.yearsExperience || 'Not specified'}
+- Lab: ${profileData.lab || 'Not specified'}
+- Publications: ${profileData.pubTitle ? `${profileData.pubTitle} (${profileData.pubYear || 'N/A'}) - ${profileData.pubJournal || ''}` : 'Not specified'}
+- Courses: ${profileData.courses ? (Array.isArray(profileData.courses) ? profileData.courses.join(', ') : profileData.courses) : 'Not specified'}
+- Funding: ${profileData.funding || 'Not specified'}
+- Availability: ${profileData.availability || 'Not specified'}
+- Education: ${profileData.eduInstitution ? `${profileData.degree || ''} from ${profileData.eduInstitution}` : 'Not specified'}
+- Experience: ${profileData.expTitle ? `${profileData.expTitle} at ${profileData.expOrganization || ''} - ${profileData.expDescription || ''}` : 'Not specified'}
+      `.trim();
+    } else {
+      profileContext = `
+Profile Information:
+- Name: ${profileData.name || 'Not specified'}
+- Type: ${userType}
+- University: ${profileData.university || 'Not specified'}
+- Research Area: ${profileData.researchArea || 'Not specified'}
+- Bio: ${profileData.bio || 'Not specified'}
+      `.trim();
+    }
+    
+    const systemPrompt = userType === 'student'
+      ? `You are an AI assistant helping users understand student profiles. Use ONLY the provided student profile information to answer questions. Be concise, accurate, and professional. If information is not available in the profile, clearly state that.`
+      : `You are an AI assistant helping users understand professor profiles. Use ONLY the provided professor profile information to answer questions. Be concise, accurate, and professional. Focus on their research expertise, publications, and academic background. If information is not available in the profile, clearly state that.`;
+    
+    const fullPrompt = `${systemPrompt}
+
+${profileContext}
+
+User Question: "${query}"
+
+Provide a helpful, accurate answer based solely on the profile information above. Be concise (2-4 sentences unless more detail is requested). If the question cannot be answered with the available profile information, politely say so.`;
+    
+    try {
+      const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+      const result = await model.generateContent(fullPrompt);
+      const response = await result.response;
+      const text = response.text().trim();
+      
+      console.log(`✅ Generated chat assistant response for ${userType} profile`);
+      
+      res.header('Access-Control-Allow-Origin', req.headers.origin || '*');
+      res.header('Access-Control-Allow-Credentials', 'true');
+      
+      res.json({
+        response: text,
+        profileType: userType,
+        query: query
+      });
+      
+    } catch (geminiError) {
+      console.error('❌ Gemini AI error:', geminiError);
+      
+      const fallbackResponse = userType === 'student'
+        ? `Based on the student profile information: ${profileData.name || 'This student'} is ${profileData.degree || 'a student'} at ${profileData.university || 'an institution'}, studying ${profileData.researchArea || 'their research area'}. ${profileData.bio || 'Additional details are not available in the profile.'}`
+        : `Based on the professor profile information: ${profileData.name || 'This professor'} is ${profileData.title || 'a professor'} at ${profileData.university || 'an institution'}, specializing in ${profileData.researchArea || 'their research area'}. ${profileData.bio || 'Additional details are not available in the profile.'}`;
+      
+      res.header('Access-Control-Allow-Origin', req.headers.origin || '*');
+      res.header('Access-Control-Allow-Credentials', 'true');
+      
+      res.json({
+        response: fallbackResponse,
+        profileType: userType,
+        query: query,
+        note: 'Generated using fallback method'
+      });
+    }
+    
+  } catch (error) {
+    console.error('❌ Error in chat assistant endpoint:', error);
+    
+    res.header('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.header('Access-Control-Allow-Credentials', 'true');
+    
+    res.status(500).json({ 
+      error: 'Internal server error during chat assistant query',
+      details: error.message 
+    });
+  }
+});
+
+Also update line 588 to add:
+      'POST /api/chat-assistant': 'RAG-based multi-agent chat assistant for profile queries',
+
+And line 626 to add:
+  console.log(`🤖 Chat assistant endpoint: http://localhost:${PORT}/api/chat-assistant`);
+

@@ -1,0 +1,16 @@
+CHANGES TO src/App.jsx
+======================
+
+1. Add import at line 11 (after firebase config import):
+   import ChatAssistant from './ChatAssistant.jsx';
+
+2. Add component at line 3954-3961 (after </main>, before footer):
+      {/* Chat Assistant - Show on all tabs when user has a profile */}
+      {userId && profileData.name && (
+        <ChatAssistant 
+          profileData={profileData}
+          userType={userType || profileData.userType}
+          profileUserId={userId}
+        />
+      )}
+
